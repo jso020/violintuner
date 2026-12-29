@@ -1,0 +1,100 @@
+From 1b1289314a382ad78353f40d6d4be7ba88dbe8c7 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 29 Dec 2026 15:18:42 +0100
+Subject: [PATCH 2/2] Split tuner and metronome into separate tabs
+
+Adds a tab bar under the header so the tuner and the metronome each get
+their own view. Switching tabs only changes what is shown; a running tone,
+microphone or metronome keeps going. Also makes the tuner display use
+border-box sizing so it lines up with the tab bar.
+---
+ index.html | 38 +++++++++++++++++++++++++++++++++++---
+ 1 file changed, 35 insertions(+), 3 deletions(-)
+
+diff --git a/index.html b/index.html
+index 8c1aba8..5f07697 100644
+--- a/index.html
++++ b/index.html
+@@ -12,12 +12,23 @@
+             min-height: 100vh; padding-bottom: 30px; box-sizing: border-box; user-select: none;
+         }
+ 
+-        .header { text-align: center; margin-top: 30px; margin-bottom: 20px; }
++        .header { text-align: center; margin-top: 30px; margin-bottom: 15px; }
++
++        /* Tabs */
++        .tabs { display: flex; gap: 6px; width: 90%; max-width: 400px; margin-bottom: 20px; background: #1e1e1e; padding: 6px; border-radius: 16px; border: 2px solid #333; box-sizing: border-box; }
++        .tab-btn {
++            flex: 1; background: transparent; color: #aaaaaa; border: none; border-radius: 12px;
++            font-size: 16px; font-weight: bold; padding: 10px; cursor: pointer; transition: all 0.15s;
++            -webkit-tap-highlight-color: transparent;
++        }
++        .tab-btn.active { background: #3700b3; color: #fff; }
++        .tab-panel { display: none; flex-direction: column; align-items: center; width: 100%; }
++        .tab-panel.active { display: flex; }
+         h1 { margin: 0; margin-bottom: 5px; font-size: 28px; color: #bb86fc; }
+         
+         /* The Tuning Display */
+         .tuner-display {
+-            background: #1e1e1e; width: 90%; max-width: 400px; padding: 20px;
++            background: #1e1e1e; width: 90%; max-width: 400px; padding: 20px; box-sizing: border-box;
+             border-radius: 20px; text-align: center; margin-bottom: 20px;
+             box-shadow: 0 8px 15px rgba(0, 0, 0, 0.5); border: 2px solid #333;
+         }
+@@ -52,7 +63,7 @@
+         /* The Metronome */
+         .metronome {
+             background: #1e1e1e; width: 90%; max-width: 400px; padding: 20px; box-sizing: border-box;
+-            border-radius: 20px; text-align: center; margin-top: 20px;
++            border-radius: 20px; text-align: center;
+             box-shadow: 0 8px 15px rgba(0, 0, 0, 0.5); border: 2px solid #333;
+         }
+         .metronome h2 { margin: 0 0 10px; font-size: 20px; color: #bb86fc; }
+@@ -87,6 +98,12 @@
+         <h1>Sverres Fiolinstemmer</h1>
+     </div>
+ 
++    <div class="tabs" role="tablist">
++        <button class="tab-btn active" role="tab" aria-selected="true" data-tab="tunerTab" onclick="showTab('tunerTab')">Tuner</button>
++        <button class="tab-btn" role="tab" aria-selected="false" data-tab="metronomeTab" onclick="showTab('metronomeTab')">Metronome</button>
++    </div>
++
++    <div class="tab-panel active" id="tunerTab" role="tabpanel">
+     <div class="tuner-display">
+         <div class="freq-display"><span id="freqText">---</span> Hz</div>
+         <div class="note-display" id="noteText">-</div>
+@@ -101,7 +118,9 @@
+         <div class="string-btn" onclick="toggleTone(this, 440.00)"><span>A</span></div>
+         <div class="string-btn" onclick="toggleTone(this, 659.25)"><span>E</span></div>
+     </div>
++    </div>
+ 
++    <div class="tab-panel" id="metronomeTab" role="tabpanel">
+     <div class="metronome">
+         <h2>Metronome</h2>
+         <div class="bpm-row">
+@@ -127,8 +146,21 @@
+         <div class="beat-dots" id="beatDots"></div>
+         <button id="metroBtn" onclick="toggleMetronome()">Start Metronome</button>
+     </div>
++    </div>
+ 
+     <script>
++        // --- 0. TABS ---
++        // Switching tabs only changes what is shown; a running tone,
++        // microphone or metronome keeps going in the background.
++        function showTab(tabId) {
++            document.querySelectorAll('.tab-panel').forEach(panel => panel.classList.toggle('active', panel.id === tabId));
++            document.querySelectorAll('.tab-btn').forEach(btn => {
++                const isActive = btn.dataset.tab === tabId;
++                btn.classList.toggle('active', isActive);
++                btn.setAttribute('aria-selected', isActive);
++            });
++        }
++
+         // --- 1. SYNTHESIZER FOR REFERENCE TONES ---
+         let audioCtx; let activeNodes = null; let activeBtn = null;
+ 
+-- 
+2.43.0
+
