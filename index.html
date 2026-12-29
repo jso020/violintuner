@@ -78,6 +78,7 @@
         .metro-btn:active { transform: scale(0.96); }
         #bpmSlider { width: 100%; accent-color: #bb86fc; margin: 10px 0; }
         .metro-controls { display: flex; justify-content: center; align-items: center; gap: 10px; margin: 10px 0; color: #aaaaaa; }
+        .metro-controls input[type=checkbox] { accent-color: #bb86fc; width: 18px; height: 18px; vertical-align: middle; }
         .metro-controls select { background: #333; color: #fff; border: 2px solid #444; border-radius: 10px; font-size: 16px; padding: 6px; }
         .beat-dots { display: flex; justify-content: center; gap: 10px; margin: 15px 0; min-height: 20px; }
         .beat-dot { width: 18px; height: 18px; border-radius: 50%; background: #333; transition: background 0.05s; }
@@ -129,7 +130,7 @@
             <button class="metro-btn" onclick="changeBpm(1)" aria-label="Increase tempo">+</button>
         </div>
         <div class="bpm-label">BPM</div>
-        <input type="range" id="bpmSlider" min="30" max="240" value="100" oninput="setBpm(this.value)">
+        <input type="range" id="bpmSlider" min="1" max="350" value="100" oninput="setBpm(this.value)">
         <div class="metro-controls">
             <label for="beatsSelect">Beats per bar</label>
             <select id="beatsSelect" onchange="setBeatsPerBar(this.value)">
@@ -142,6 +143,9 @@
                 <option value="7">7</option>
             </select>
             <button class="metro-btn" onclick="tapTempo()">Tap</button>
+        </div>
+        <div class="metro-controls">
+            <label><input type="checkbox" id="accentToggle" checked onchange="setAccent(this.checked)"> Different sound on first beat</label>
         </div>
         <div class="beat-dots" id="beatDots"></div>
         <button id="metroBtn" onclick="toggleMetronome()">Start Metronome</button>
@@ -323,12 +327,13 @@
         // --- 3. METRONOME ---
         // Clicks are scheduled slightly ahead on the audio clock, so timing stays
         // steady even when the pitch detection loop keeps the main thread busy.
-        const MIN_BPM = 30, MAX_BPM = 240;
+        const MIN_BPM = 1, MAX_BPM = 350;
         const LOOKAHEAD_MS = 25;        // how often the scheduler runs
         const SCHEDULE_AHEAD_S = 0.1;   // how far ahead clicks are scheduled
 
         let bpm = 100;
         let beatsPerBar = 4;
+        let accentFirstBeat = true;
         let metroRunning = false;
         let metroTimer = null;
         let nextBeatTime = 0;
@@ -354,12 +359,21 @@
             renderBeatDots();
         }
 
+        function setAccent(enabled) {
+            accentFirstBeat = enabled;
+            renderBeatDots();
+        }
+
+        function isAccented(beat) {
+            return accentFirstBeat && beat === 0 && beatsPerBar > 1;
+        }
+
         function renderBeatDots() {
             const container = document.getElementById('beatDots');
             container.innerHTML = '';
             for (let i = 0; i < beatsPerBar; i++) {
                 const dot = document.createElement('div');
-                dot.className = 'beat-dot' + (i === 0 && beatsPerBar > 1 ? ' accent' : '');
+                dot.className = 'beat-dot' + (isAccented(i) ? ' accent' : '');
                 container.appendChild(dot);
             }
         }
@@ -384,7 +398,7 @@
         function scheduler() {
             while (nextBeatTime < audioCtx.currentTime + SCHEDULE_AHEAD_S) {
                 const beat = currentBeat;
-                playClick(nextBeatTime, beat === 0 && beatsPerBar > 1);
+                playClick(nextBeatTime, isAccented(beat));
                 const delayMs = Math.max(0, (nextBeatTime - audioCtx.currentTime) * 1000);
                 setTimeout(() => flashBeat(beat), delayMs);
                 nextBeatTime += 60 / bpm;
