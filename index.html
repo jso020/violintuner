@@ -91,6 +91,54 @@
             box-shadow: 0 4px 10px rgba(3, 218, 198, 0.3);
         }
         #metroBtn.active { background-color: #e74c3c; box-shadow: 0 4px 10px rgba(231, 76, 60, 0.3); color: white; }
+
+        /* The Frequency Lab (opened from the metronome) */
+        #labOpenBtn {
+            background: transparent; color: #bb86fc; border: 2px dashed #bb86fc55; border-radius: 14px;
+            font-size: 15px; font-weight: bold; padding: 10px 16px; margin-top: 18px; cursor: pointer; width: 100%;
+        }
+        .lab-overlay {
+            display: none; position: fixed; inset: 0; background: rgba(0, 0, 0, 0.75); z-index: 10;
+            justify-content: center; align-items: flex-start; overflow-y: auto; padding: 20px 0;
+        }
+        .lab-overlay.open { display: flex; }
+        .lab-sheet {
+            background: #1e1e1e; width: 90%; max-width: 400px; box-sizing: border-box; padding: 20px;
+            border-radius: 20px; border: 2px solid #bb86fc; text-align: center; position: relative;
+        }
+        .lab-close { position: absolute; top: 12px; right: 12px; background: #333; color: #fff; border: none; border-radius: 50%; width: 36px; height: 36px; font-size: 18px; cursor: pointer; }
+        .lab-sheet h2 { margin: 0; color: #bb86fc; font-size: 22px; }
+        .lab-sub { color: #aaaaaa; font-size: 14px; margin: 4px 0 14px; }
+        .lab-freq { font-size: 46px; font-weight: bold; font-variant-numeric: tabular-nums; }
+        .lab-details { color: #aaaaaa; font-size: 15px; min-height: 20px; }
+        .lab-zone { margin: 12px 0; padding: 8px 10px; border-radius: 10px; background: #333; font-size: 15px; font-weight: bold; min-height: 20px; }
+        .lab-zone.rhythm { color: #03dac6; }
+        .lab-zone.flutter { color: #f39c12; }
+        .lab-zone.pitch { color: #bb86fc; }
+        .lab-zone.edge { color: #e74c3c; }
+        .lab-light { width: 22px; height: 22px; border-radius: 50%; background: #333; margin: 0 auto 10px; transition: background 0.04s; }
+        .lab-light.on { background: #03dac6; box-shadow: 0 0 14px #03dac6; }
+        .lab-light.steady { background: #bb86fc; box-shadow: 0 0 18px #bb86fc; }
+        .wheel {
+            width: 210px; height: 210px; margin: 6px auto; border-radius: 50%; position: relative; touch-action: none; cursor: grab;
+            background: radial-gradient(circle at 35% 30%, #3a3a3a, #1a1a1a 70%); border: 3px solid #444;
+            box-shadow: 0 8px 20px rgba(0, 0, 0, 0.6), inset 0 0 20px rgba(0, 0, 0, 0.6);
+        }
+        .wheel:active { cursor: grabbing; }
+        .wheel-face { position: absolute; inset: 0; border-radius: 50%; }
+        .wheel-tick { position: absolute; left: 50%; top: 6px; width: 2px; height: 12px; margin-left: -1px; background: #666; transform-origin: 1px 99px; }
+        .wheel-grip { position: absolute; left: 50%; top: 22px; width: 26px; height: 26px; margin-left: -13px; border-radius: 50%; background: #bb86fc; box-shadow: 0 0 12px #bb86fc; }
+        .wheel-hub { position: absolute; left: 50%; top: 50%; width: 80px; height: 80px; margin: -40px 0 0 -40px; border-radius: 50%; background: #121212; border: 2px solid #333; display: flex; align-items: center; justify-content: center; color: #aaaaaa; font-size: 12px; line-height: 1.2; pointer-events: none; }
+        .lab-hint { color: #777; font-size: 13px; margin-bottom: 12px; }
+        .lab-row { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+        .lab-preset { font-size: 14px; padding: 6px 10px; }
+        #labPlayBtn {
+            background-color: #03dac6; color: #121212; border: none; border-radius: 20px;
+            font-size: 18px; font-weight: bold; padding: 12px 30px; cursor: pointer; margin-top: 8px;
+            box-shadow: 0 4px 10px rgba(3, 218, 198, 0.3);
+        }
+        #labPlayBtn.active { background-color: #e74c3c; color: white; box-shadow: 0 4px 10px rgba(231, 76, 60, 0.3); }
+        .lab-warning { color: #777; font-size: 12px; margin-top: 14px; }
     </style>
 </head>
 <body>
@@ -149,7 +197,41 @@
         </div>
         <div class="beat-dots" id="beatDots"></div>
         <button id="metroBtn" onclick="toggleMetronome()">Start Metronome</button>
+        <button id="labOpenBtn" onclick="openLab()">🔬 Frequency lab: when does a beat become a tone?</button>
     </div>
+    </div>
+
+    <div class="lab-overlay" id="labOverlay" onclick="if (event.target === this) closeLab()">
+        <div class="lab-sheet" role="dialog" aria-label="Frequency lab">
+            <button class="lab-close" onclick="closeLab()" aria-label="Close">✕</button>
+            <h2>Frequency lab</h2>
+            <div class="lab-sub">Spin the wheel to speed up the clicks until they turn into a tone.</div>
+
+            <div class="lab-light" id="labLight"></div>
+            <div class="lab-freq" id="labFreq">1.67 Hz</div>
+            <div class="lab-details" id="labDetails">= 100 BPM</div>
+            <div class="lab-zone" id="labZone">Rhythm</div>
+
+            <div class="wheel" id="labWheel" role="slider" aria-label="Click rate" tabindex="0">
+                <div class="wheel-face" id="labWheelFace"><div class="wheel-grip"></div></div>
+                <div class="wheel-hub">1 turn =<br>2× faster</div>
+            </div>
+            <div class="lab-hint">Each full turn doubles the speed (one octave up).</div>
+
+            <div class="lab-row">
+                <button class="metro-btn" onclick="labMultiply(0.5)">÷ 2</button>
+                <button class="metro-btn" onclick="labMultiply(2)">× 2</button>
+            </div>
+            <div class="lab-row">
+                <button class="metro-btn lab-preset" onclick="labSetFreq(bpm / 60)">Metronome</button>
+                <button class="metro-btn lab-preset" onclick="labSetFreq(20)">20 Hz</button>
+                <button class="metro-btn lab-preset" onclick="labSetFreq(440)">A 440</button>
+                <button class="metro-btn lab-preset" onclick="labSetFreq(20000)">20 kHz</button>
+            </div>
+
+            <button id="labPlayBtn" onclick="toggleLab()">Start</button>
+            <div class="lab-warning">Keep the volume low. High tones can be unpleasant, and most adults can't hear above about 15–17 kHz.</div>
+        </div>
     </div>
 
     <script>
@@ -440,6 +522,221 @@
         }
 
         renderBeatDots();
+
+        // --- 4. FREQUENCY LAB ---
+        // An extra, optional mode of the metronome: the same clicks, but at rates
+        // from 0.5 Hz up to 20 kHz, so you can hear rhythm turn into pitch.
+        // Slow rates are played as individual scheduled clicks. Above
+        // LAB_CROSSOVER_HZ there are too many clicks to schedule one by one, so a
+        // band-limited pulse-train oscillator (the same clicks as a waveform) takes over.
+        const LAB_MIN_HZ = 0.5, LAB_MAX_HZ = 20000;
+        const LAB_CROSSOVER_HZ = 80;
+        const LAB_VOLUME = 0.25;
+        const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+
+        let labFreq = 100 / 60;
+        let labRunning = false;
+        let labTimer = null;          // scheduler for slow clicks
+        let labNextClick = 0;
+        let labOsc = null, labOscGain = null;
+        let labClickBuffer = null, labPulseWave = null;
+
+        function clampLabFreq(f) { return Math.min(LAB_MAX_HZ, Math.max(LAB_MIN_HZ, f)); }
+
+        function formatHz(f) {
+            if (f >= 1000) return (f / 1000).toFixed(2) + ' kHz';
+            if (f >= 100) return Math.round(f) + ' Hz';
+            if (f >= 10) return f.toFixed(1) + ' Hz';
+            return f.toFixed(2) + ' Hz';
+        }
+
+        function noteFor(f) {
+            const midi = 69 + 12 * Math.log2(f / 440);
+            const nearest = Math.round(midi);
+            const cents = Math.round((midi - nearest) * 100);
+            const name = NOTE_NAMES[((nearest % 12) + 12) % 12] + (Math.floor(nearest / 12) - 1);
+            return name + (cents === 0 ? '' : ' ' + (cents > 0 ? '+' : '−') + Math.abs(cents) + ' cents');
+        }
+
+        function zoneFor(f) {
+            if (f < 10) return { cls: 'rhythm', text: 'Rhythm: you hear separate clicks' };
+            if (f < 30) return { cls: 'flutter', text: 'Flutter: the clicks start to blur together' };
+            if (f <= 4186) return { cls: 'pitch', text: 'Pitch: the clicks have fused into a tone' };
+            if (f < 15000) return { cls: 'pitch', text: 'Very high: above the top key of a piano' };
+            return { cls: 'edge', text: 'Edge of hearing: many adults hear nothing here' };
+        }
+
+        function renderLab() {
+            document.getElementById('labFreq').innerText = formatHz(labFreq);
+            const bpmText = Math.round(labFreq * 60).toLocaleString('en-US').replace(/,/g, ' ');
+            document.getElementById('labDetails').innerText = '= ' + bpmText + ' BPM' + (labFreq >= 20 ? ' · ' + noteFor(labFreq) : '');
+            const zone = zoneFor(labFreq);
+            const zoneEl = document.getElementById('labZone');
+            zoneEl.innerText = zone.text;
+            zoneEl.className = 'lab-zone ' + zone.cls;
+            // One full turn of the wheel per octave
+            document.getElementById('labWheelFace').style.transform = 'rotate(' + (Math.log2(labFreq) * 360) + 'deg)';
+            document.getElementById('labWheel').setAttribute('aria-valuetext', formatHz(labFreq));
+            document.getElementById('labLight').classList.toggle('steady', labRunning && labFreq >= 15);
+        }
+
+        function labSetFreq(f) {
+            labFreq = clampLabFreq(f);
+            renderLab();
+            if (labRunning) labApplySound();
+        }
+
+        function labMultiply(factor) { labSetFreq(labFreq * factor); }
+
+        function buildLabSounds() {
+            if (labClickBuffer) return;
+            // A very short click (about 1.5 ms) for the slow range
+            const len = Math.round(audioCtx.sampleRate * 0.0015);
+            labClickBuffer = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+            const data = labClickBuffer.getChannelData(0);
+            for (let i = 0; i < len; i++) {
+                const t = i / audioCtx.sampleRate;
+                data[i] = Math.cos(2 * Math.PI * 4000 * t) * Math.exp(-t / 0.0004);
+            }
+            // A pulse train: every harmonic at equal strength. The browser drops
+            // harmonics above what it can play, so high rates turn into a pure tone.
+            const harmonics = 2048;
+            const real = new Float32Array(harmonics), imag = new Float32Array(harmonics);
+            for (let n = 1; n < harmonics; n++) real[n] = 1;
+            labPulseWave = audioCtx.createPeriodicWave(real, imag);
+        }
+
+        function flashLabLight() {
+            const light = document.getElementById('labLight');
+            light.classList.add('on');
+            setTimeout(() => light.classList.remove('on'), Math.min(80, 400 / labFreq));
+        }
+
+        function labScheduler() {
+            while (labNextClick < audioCtx.currentTime + SCHEDULE_AHEAD_S) {
+                const src = audioCtx.createBufferSource();
+                const gain = audioCtx.createGain();
+                src.buffer = labClickBuffer;
+                gain.gain.value = LAB_VOLUME * 2;
+                src.connect(gain); gain.connect(audioCtx.destination);
+                src.start(labNextClick);
+                if (labFreq < 15) setTimeout(flashLabLight, Math.max(0, (labNextClick - audioCtx.currentTime) * 1000));
+                labNextClick += 1 / labFreq;
+            }
+        }
+
+        function stopLabClicks() {
+            if (labTimer) { clearInterval(labTimer); labTimer = null; }
+        }
+
+        function stopLabOsc() {
+            if (!labOsc) return;
+            const osc = labOsc;
+            labOscGain.gain.setTargetAtTime(0, audioCtx.currentTime, 0.02);
+            setTimeout(() => { osc.stop(); osc.disconnect(); }, 150);
+            labOsc = null; labOscGain = null;
+        }
+
+        // Pick clicks or the oscillator for the current rate, and keep it in sync
+        function labApplySound() {
+            if (labFreq < LAB_CROSSOVER_HZ) {
+                stopLabOsc();
+                if (!labTimer) {
+                    labNextClick = audioCtx.currentTime + 0.03;
+                    labTimer = setInterval(labScheduler, LOOKAHEAD_MS);
+                    labScheduler();
+                }
+            } else {
+                stopLabClicks();
+                if (!labOsc) {
+                    labOsc = audioCtx.createOscillator();
+                    labOsc.setPeriodicWave(labPulseWave);
+                    labOsc.frequency.value = labFreq;
+                    labOscGain = audioCtx.createGain();
+                    labOscGain.gain.setValueAtTime(0, audioCtx.currentTime);
+                    labOscGain.gain.setTargetAtTime(LAB_VOLUME, audioCtx.currentTime, 0.03);
+                    labOsc.connect(labOscGain); labOscGain.connect(audioCtx.destination);
+                    labOsc.start();
+                } else {
+                    labOsc.frequency.setTargetAtTime(labFreq, audioCtx.currentTime, 0.015);
+                }
+            }
+            renderLab();
+        }
+
+        function startLab() {
+            initAudio();
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+            if (metroRunning) toggleMetronome();   // one click source at a time
+            buildLabSounds();
+            labRunning = true;
+            const btn = document.getElementById('labPlayBtn');
+            btn.innerText = 'Stop'; btn.classList.add('active');
+            labApplySound();
+        }
+
+        function stopLab() {
+            if (!labRunning) return;
+            labRunning = false;
+            stopLabClicks(); stopLabOsc();
+            const btn = document.getElementById('labPlayBtn');
+            btn.innerText = 'Start'; btn.classList.remove('active');
+            renderLab();
+        }
+
+        function toggleLab() { labRunning ? stopLab() : startLab(); }
+
+        function openLab() {
+            if (metroRunning) toggleMetronome();
+            labSetFreq(bpm / 60);   // start from the metronome's current tempo
+            document.getElementById('labOverlay').classList.add('open');
+        }
+
+        function closeLab() {
+            stopLab();
+            document.getElementById('labOverlay').classList.remove('open');
+        }
+
+        // The wheel: drag around it like a dial. Angle change maps to octaves.
+        function setupLabWheel() {
+            const wheel = document.getElementById('labWheel');
+            const face = document.getElementById('labWheelFace');
+            for (let i = 0; i < 24; i++) {
+                const tick = document.createElement('div');
+                tick.className = 'wheel-tick';
+                tick.style.transform = 'rotate(' + (i * 15) + 'deg)';
+                face.appendChild(tick);
+            }
+
+            let lastAngle = null;
+            const angleOf = (e) => {
+                const r = wheel.getBoundingClientRect();
+                return Math.atan2(e.clientY - (r.top + r.height / 2), e.clientX - (r.left + r.width / 2));
+            };
+            wheel.addEventListener('pointerdown', (e) => { wheel.setPointerCapture(e.pointerId); lastAngle = angleOf(e); });
+            wheel.addEventListener('pointermove', (e) => {
+                if (lastAngle === null) return;
+                const angle = angleOf(e);
+                let delta = angle - lastAngle;
+                if (delta > Math.PI) delta -= 2 * Math.PI;
+                if (delta < -Math.PI) delta += 2 * Math.PI;
+                lastAngle = angle;
+                labSetFreq(labFreq * Math.pow(2, delta / (2 * Math.PI)));
+            });
+            const release = () => { lastAngle = null; };
+            wheel.addEventListener('pointerup', release);
+            wheel.addEventListener('pointercancel', release);
+            // Mouse wheel and arrow keys: a semitone per step
+            wheel.addEventListener('wheel', (e) => { e.preventDefault(); labMultiply(Math.pow(2, (e.deltaY < 0 ? 1 : -1) / 12)); }, { passive: false });
+            wheel.addEventListener('keydown', (e) => {
+                if (e.key === 'ArrowUp' || e.key === 'ArrowRight') { e.preventDefault(); labMultiply(Math.pow(2, 1 / 12)); }
+                if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') { e.preventDefault(); labMultiply(Math.pow(2, -1 / 12)); }
+            });
+            document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeLab(); });
+        }
+
+        setupLabWheel();
+        renderLab();
     </script>
 </body>
 </html>
