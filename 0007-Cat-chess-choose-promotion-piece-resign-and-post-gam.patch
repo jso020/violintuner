@@ -1,0 +1,470 @@
+From a5b0b9c871611ce61247ab753d0b5075fd9e5efe Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 31 Dec 2026 13:44:01 +0100
+Subject: [PATCH 7/7] Cat chess: choose promotion piece, resign, and post-game
+ review
+
+Promotion: a pawn reaching the last row now opens a picker with queen,
+rook, bishop and knight cats. The rules and engine generate all four
+promotions (perft now matches the standard test positions exactly,
+including under-promotion). All 29 puzzles still verify.
+
+Review: when a game ends (mate, draw or the new Resign button), Review
+game compares every move with the best move the engine finds. Each move
+is labelled best / good / inaccuracy / mistake / blunder by how much it
+loses, with walking into or missing a forced mate always flagged. The
+summary shows accuracy for both sides (win-chance based, like common
+chess sites) and counts per label. Step through the game with the move
+list or the arrow buttons; the cats walk each move again, and for real
+errors the better move is shown in green with how much it would have
+gained. Moves are written in standard notation (Nf3, exd5, O-O, e8=N+).
+---
+ catchess.js | 284 +++++++++++++++++++++++++++++++++++++++++++++++++---
+ 1 file changed, 269 insertions(+), 15 deletions(-)
+
+diff --git a/catchess.js b/catchess.js
+index d36d86f..2d587e6 100644
+--- a/catchess.js
++++ b/catchess.js
+@@ -71,6 +71,11 @@
+         const { board, turn } = state;
+         const moves = [];
+         const add = (from, to, extra) => moves.push(Object.assign({ from, to, piece: board[from], captured: board[to] }, extra));
++        // A pawn reaching the last row can become a queen, rook, bishop or knight
++        const addPawn = (from, to, promote, extra) => {
++            if (!promote) { add(from, to, extra); return; }
++            for (const promo of ['q', 'r', 'b', 'n']) add(from, to, Object.assign({ promo }, extra));
++        };
+ 
+         for (let sq = 0; sq < 64; sq++) {
+             const p = board[sq];
+@@ -83,14 +88,14 @@
+                 const lastRow = turn === 'w' ? 0 : 7;
+                 const r1 = r + dir;
+                 if (onBoard(r1, c) && !board[at(r1, c)]) {
+-                    add(sq, at(r1, c), r1 === lastRow ? { promo: 'q' } : {});
++                    addPawn(sq, at(r1, c), r1 === lastRow);
+                     if (r === startRow && !board[at(r + 2 * dir, c)]) add(sq, at(r + 2 * dir, c), { double: true });
+                 }
+                 for (const dc of [-1, 1]) {
+                     if (!onBoard(r1, c + dc)) continue;
+                     const target = at(r1, c + dc);
+                     const victim = board[target];
+-                    if (victim && victim[0] !== turn) add(sq, target, r1 === lastRow ? { promo: 'q' } : {});
++                    if (victim && victim[0] !== turn) addPawn(sq, target, r1 === lastRow);
+                     else if (target === state.ep) add(sq, target, { ep: true, captured: other(turn) + 'p' });
+                 }
+             } else if (type === 'n' || type === 'k') {
+@@ -179,6 +184,34 @@
+         return { board, turn, castling, ep: epSq };
+     }
+ 
++    const squareName = (sq) => 'abcdefgh'[colOf(sq)] + (8 - rowOf(sq));
++
++    // Standard algebraic notation for a legal move, e.g. Nbd7, exd5, e8=Q+, O-O
++    function toSan(state, m) {
++        let san;
++        if (m.castle) {
++            san = m.castle === 'K' ? 'O-O' : 'O-O-O';
++        } else {
++            const type = m.piece[1];
++            const capture = m.captured ? 'x' : '';
++            if (type === 'p') {
++                san = (capture ? 'abcdefgh'[colOf(m.from)] + 'x' : '') + squareName(m.to) + (m.promo ? '=' + m.promo.toUpperCase() : '');
++            } else {
++                const rivals = legalMoves(state).filter((x) => x.to === m.to && x.from !== m.from && x.piece === m.piece);
++                let which = '';
++                if (rivals.length) {
++                    if (!rivals.some((x) => colOf(x.from) === colOf(m.from))) which = 'abcdefgh'[colOf(m.from)];
++                    else if (!rivals.some((x) => rowOf(x.from) === rowOf(m.from))) which = String(8 - rowOf(m.from));
++                    else which = squareName(m.from);
++                }
++                san = type.toUpperCase() + which + capture + squareName(m.to);
++            }
++        }
++        const after = makeMove(state, m);
++        if (inCheck(after, after.turn)) san += legalMoves(after).length ? '+' : '#';
++        return san;
++    }
++
+     // ---------- 2. MATE SOLVER (for puzzles) ----------
+     const givesCheck = (state, m) => inCheck(makeMove(state, m), other(state.turn));
+ 
+@@ -301,7 +334,7 @@
+     const MATE = 100000;
+ 
+     function orderMoves(moves) {
+-        const key = (m) => (m.captured ? VALUE[m.captured[1]] * 10 - VALUE[m.piece[1]] + 1000 : 0) + (m.promo ? 800 : 0);
++        const key = (m) => (m.captured ? VALUE[m.captured[1]] * 10 - VALUE[m.piece[1]] + 1000 : 0) + (m.promo ? VALUE[m.promo] : 0);
+         return moves.sort((a, b) => key(b) - key(a));
+     }
+ 
+@@ -355,6 +388,48 @@
+         return best;
+     }
+ 
++    // ---------- 3b. GAME REVIEW ----------
++    // Each move is compared with the best move the engine finds. The score
++    // difference (in centipawns, 100 = one pawn) gives the move's label, and
++    // a win-chance curve turns it into an accuracy percentage.
++    const REVIEW_DEPTH = 2;
++    const LABELS = {
++        best: { icon: '✨', text: 'Best move', one: 'best move', many: 'best moves' },
++        good: { icon: '👍', text: 'Good', one: 'good move', many: 'good moves' },
++        inaccuracy: { icon: '🤔', text: 'Inaccuracy', one: 'inaccuracy', many: 'inaccuracies' },
++        mistake: { icon: '❌', text: 'Mistake', one: 'mistake', many: 'mistakes' },
++        blunder: { icon: '💥', text: 'Blunder', one: 'blunder', many: 'blunders' }
++    };
++    const clampCp = (cp) => Math.max(-1500, Math.min(1500, cp));
++    const winChance = (cp) => 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * clampCp(cp))) - 1);
++    const isMateScore = (cp) => Math.abs(cp) > MATE - 1000;
++
++    function reviewMove(before, played) {
++        let best = null, bestScore = -Infinity, playedScore = null;
++        for (const m of orderMoves(legalMoves(before))) {
++            const score = -negamax(makeMove(before, m), REVIEW_DEPTH - 1, -Infinity, Infinity, 1, true);
++            if (score > bestScore) { bestScore = score; best = m; }
++            if (m.from === played.from && m.to === played.to && m.promo === played.promo) playedScore = score;
++        }
++        const loss = clampCp(bestScore) - clampCp(playedScore);
++        const sameAsBest = best.from === played.from && best.to === played.to && best.promo === played.promo;
++        let label;
++        if (sameAsBest || loss <= 15) label = 'best';
++        else if (loss <= 50) label = 'good';
++        else if (loss <= 120) label = 'inaccuracy';
++        else if (loss <= 300) label = 'mistake';
++        else label = 'blunder';
++        // Walking into a forced mate, or letting a forced mate slip, always counts
++        let note = '';
++        if (isMateScore(playedScore) && playedScore < 0 && !(isMateScore(bestScore) && bestScore < 0)) { label = 'blunder'; note = 'This lets the other side force mate.'; }
++        else if (isMateScore(bestScore) && bestScore > 0 && !(isMateScore(playedScore) && playedScore > 0)) {
++            if (label === 'best' || label === 'good' || label === 'inaccuracy') label = 'mistake';
++            note = 'There was a forced mate here.';
++        }
++        const accuracy = Math.max(0, Math.min(100, 103.1668 * Math.exp(-0.04354 * Math.max(0, winChance(bestScore) - winChance(playedScore))) - 3.1669));
++        return { label, loss: Math.max(0, loss), best: sameAsBest ? null : best, bestSan: sameAsBest ? null : toSan(before, best), accuracy, note };
++    }
++
+     // ---------- 4. THE CATS ----------
+     const SYMBOLS = { w: { k: '♔', q: '♕', r: '♖', b: '♗', n: '♘', p: '♙' }, b: { k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' } };
+     const NAMES = { k: 'king', q: 'queen', r: 'rook', b: 'bishop', n: 'knight', p: 'pawn' };
+@@ -478,6 +553,20 @@
+ #catChess .cc-mode { flex:1; background:transparent; color:#aaa; border:none; border-radius:10px; font-size:15px; font-weight:bold; padding:8px; cursor:pointer; }
+ #catChess .cc-mode.active { background:#3700b3; color:#fff; }
+ #catChess [hidden] { display:none !important; }
++#catChess .cc-promo { position:absolute; inset:0; z-index:10; background:rgba(18,18,18,0.75); display:flex; align-items:center; justify-content:center; cursor:default; }
++#catChess .cc-promo-box { background:#1e1e1e; border:2px solid #bb86fc; border-radius:16px; padding:12px; }
++#catChess .cc-promo-box div { color:#ddd; font-weight:bold; margin-bottom:8px; }
++#catChess .cc-promo-box button { background:#333; border:2px solid #444; border-radius:12px; width:64px; height:78px; margin:3px; cursor:pointer; color:#ddd; font-size:11px; padding:2px; }
++#catChess .cc-promo-box button svg { width:56px; height:56px; }
++#catChess .cc-sq.best::before { content:''; position:absolute; inset:0; box-shadow:inset 0 0 0 4px #2ecc71; z-index:1; }
++#catChess .cc-summary { margin-top:12px; color:#ddd; font-size:14px; line-height:1.6; }
++#catChess .cc-summary b { color:#fff; font-size:18px; }
++#catChess .cc-movelist { margin-top:8px; max-height:170px; overflow-y:auto; background:#121212; border:2px solid #333; border-radius:12px; padding:6px; display:grid; grid-template-columns:34px 1fr 1fr; gap:2px 6px; text-align:left; font-size:14px; }
++#catChess .cc-movelist .num { color:#777; text-align:right; padding:4px 0; }
++#catChess .cc-movelist .mv { padding:4px 6px; border-radius:8px; cursor:pointer; color:#ddd; }
++#catChess .cc-movelist .mv.cur { background:#3700b3; color:#fff; }
++#catChess .cc-movelist .mv.blunder { color:#ff6b6b; } #catChess .cc-movelist .mv.mistake { color:#f39c12; } #catChess .cc-movelist .mv.inaccuracy { color:#f7d774; }
++#catChess .cc-movelist .mv.cur { color:#fff; }
+ `;
+ 
+     // ---------- 5. GAME + SCREEN ----------
+@@ -486,6 +575,7 @@
+     let state, history, pieceEls, selected = null, legalFromSelected = [], lastMove = null;
+     let busy = false, gameOver = false, fidgetTimer = null;
+     let mode = 'game', savedGame = null, puzzle = null, mateEl;
++    let resigned = false, reviewing = false, review = null, reviewPly = -1;
+     const puzzleIndex = { 1: -1, 2: -1, 3: -1 };   // which puzzle of each kind was shown last
+     const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+ 
+@@ -509,6 +599,8 @@
+   <div class="cc-controls" data-for="game">
+     <button class="cc-btn" data-act="new">New game</button>
+     <button class="cc-btn" data-act="undo">Undo</button>
++    <button class="cc-btn" data-act="resign">Resign</button>
++    <button class="cc-btn" data-act="review" hidden>📋 Review game</button>
+     <label>Level <select class="cc-level"><option value="easy">Kitten</option><option value="normal" selected>House cat</option><option value="hard">Lion</option></select></label>
+   </div>
+   <div class="cc-controls" data-for="puzzle" hidden>
+@@ -517,7 +609,18 @@
+     <button class="cc-btn" data-act="retry">Retry</button>
+     <button class="cc-btn" data-act="next">Next puzzle</button>
+   </div>
+-  <div class="cc-note" data-for="game">You are the cream cats. Pawns that reach the end become queens.</div>
++  <div class="cc-review" hidden>
++    <div class="cc-summary"></div>
++    <div class="cc-movelist"></div>
++    <div class="cc-controls">
++      <button class="cc-btn" data-act="first" aria-label="Start">⏮</button>
++      <button class="cc-btn" data-act="prev" aria-label="Previous move">◀</button>
++      <button class="cc-btn" data-act="fwd" aria-label="Next move">▶</button>
++      <button class="cc-btn" data-act="end" aria-label="Last move">⏭</button>
++      <button class="cc-btn" data-act="done">Done</button>
++    </div>
++  </div>
++  <div class="cc-note" data-for="game">You are the cream cats. A pawn that reaches the end can become any cat you choose.</div>
+   <div class="cc-note" data-for="puzzle" hidden>Cream to move and checkmate. The black cats always defend as well as they can.</div>
+ </div>`;
+         document.body.appendChild(root);
+@@ -538,6 +641,13 @@
+         root.querySelector('[data-act=new]').onclick = newGame;
+         root.querySelector('[data-act=undo]').onclick = undo;
+         root.querySelectorAll('.cc-mode').forEach((b) => { b.onclick = () => setMode(b.dataset.mode); });
++        root.querySelector('[data-act=resign]').onclick = resign;
++        root.querySelector('[data-act=review]').onclick = startReview;
++        root.querySelector('[data-act=first]').onclick = () => showPly(-1);
++        root.querySelector('[data-act=prev]').onclick = () => showPly(reviewPly - 1);
++        root.querySelector('[data-act=fwd]').onclick = () => showPly(reviewPly + 1, true);
++        root.querySelector('[data-act=end]').onclick = () => showPly(review.length - 1);
++        root.querySelector('[data-act=done]').onclick = endReview;
+         root.querySelector('[data-act=hint]').onclick = hint;
+         root.querySelector('[data-act=retry]').onclick = () => { if (!busy) loadPuzzle(puzzle.n, puzzle.index); };
+         root.querySelector('[data-act=next]').onclick = () => nextPuzzle(Number(mateEl.value));
+@@ -580,9 +690,10 @@
+         updateStatus();
+     }
+ 
+-    function renderSquares() {
++    function renderSquares(bestMove) {
+         const targets = new Map(legalFromSelected.map((m) => [m.to, m]));
+         squaresEl.childNodes.forEach((d, sq) => {
++            d.classList.toggle('best', !!bestMove && (sq === bestMove.from || sq === bestMove.to));
+             d.classList.toggle('sel', sq === selected);
+             d.classList.toggle('last', !!lastMove && (sq === lastMove.from || sq === lastMove.to));
+             const m = targets.get(sq);
+@@ -600,7 +711,11 @@
+             const k = pieceEls[kingSquare(state.board, state.turn)];
+             if (k) k.classList.add('alarmed');
+         }
+-        if (moves.length === 0) {
++        if (resigned && mode === 'game') {
++            gameOver = true;
++            statusEl.textContent = 'You resigned. The black cats purr smugly 😼';
++            state.board.forEach((p, sq) => { if (p && p[0] === COMPUTER) pieceEls[sq].classList.add('happy'); });
++        } else if (moves.length === 0) {
+             gameOver = true;
+             if (checked) {
+                 const winner = other(state.turn);
+@@ -622,12 +737,16 @@
+         } else {
+             statusEl.textContent = 'The black cats are thinking… 🤔';
+         }
++        const reviewBtn = root.querySelector('[data-act=review]');
++        reviewBtn.hidden = !(mode === 'game' && gameOver && history.length > 0);
++        root.querySelector('[data-act=resign]').hidden = mode !== 'game' || gameOver;
+     }
+ 
+     function onSquare(sq) {
+-        if (busy || gameOver || state.turn !== PLAYER) return;
+-        const move = legalFromSelected.find((m) => m.to === sq);
+-        if (move) { play(move); return; }
++        if (busy || gameOver || reviewing || state.turn !== PLAYER) return;
++        const options = legalFromSelected.filter((m) => m.to === sq);
++        if (options.length > 1) { choosePromotion(options); return; }
++        if (options.length === 1) { play(options[0]); return; }
+         const p = state.board[sq];
+         if (p && p[0] === PLAYER) {   // tapping a selected cat again keeps it selected
+             selected = sq;
+@@ -639,6 +758,23 @@
+         renderSquares();
+     }
+ 
++    // A pawn reached the last row: let the player pick its new cat
++    function choosePromotion(options) {
++        const picker = document.createElement('div');
++        picker.className = 'cc-promo';
++        picker.innerHTML = '<div class="cc-promo-box"><div>Choose a new cat</div></div>';
++        const box = picker.firstChild;
++        for (const m of options) {
++            const btn = document.createElement('button');
++            btn.innerHTML = catSVG(PLAYER + m.promo) + NAMES[m.promo];
++            btn.setAttribute('aria-label', 'Promote to ' + NAMES[m.promo]);
++            btn.onclick = (e) => { e.stopPropagation(); picker.remove(); play(m); };
++            box.appendChild(btn);
++        }
++        picker.addEventListener('click', (e) => { e.stopPropagation(); if (e.target === picker) picker.remove(); });
++        boardEl.appendChild(picker);
++    }
++
+     // Walk (or pounce) a cat from one square to another. Resolves on arrival.
+     function strut(el, from, to, pounce) {
+         const dc = colOf(to) - colOf(from), dr = rowOf(to) - rowOf(from);
+@@ -699,6 +835,7 @@
+         legalFromSelected = [];
+         renderSquares();
+         history.push({ state, lastMove });
++        review = null;
+         await animateMove(m);
+         state = makeMove(state, m);
+         lastMove = m;
+@@ -781,15 +918,15 @@
+     }
+ 
+     function setMode(newMode) {
+-        if (busy || newMode === mode) return;
+-        if (mode === 'game') savedGame = { state, history, lastMove };
++        if (busy || reviewing || newMode === mode) return;
++        if (mode === 'game') savedGame = { state, history, lastMove, resigned };
+         mode = newMode;
+         root.querySelectorAll('.cc-mode').forEach((b) => b.classList.toggle('active', b.dataset.mode === mode));
+         root.querySelectorAll('[data-for]').forEach((el) => { el.hidden = el.dataset.for !== mode; });
+         if (mode === 'puzzle') {
+             nextPuzzle(Number(mateEl.value));
+         } else if (savedGame) {
+-            state = savedGame.state; history = savedGame.history; lastMove = savedGame.lastMove;
++            state = savedGame.state; history = savedGame.history; lastMove = savedGame.lastMove; resigned = savedGame.resigned;
+             selected = null; legalFromSelected = []; gameOver = false;
+             renderAll();
+         } else {
+@@ -798,15 +935,17 @@
+     }
+ 
+     function newGame() {
+-        if (busy) return;
++        if (busy || reviewing) return;
+         state = initialState();
+         history = [];
++        resigned = false; review = null;
+         selected = null; legalFromSelected = []; lastMove = null; gameOver = false;
+         renderAll();
+     }
+ 
+     function undo() {
+-        if (busy || history.length === 0) return;
++        if (busy || reviewing || history.length === 0) return;
++        resigned = false; review = null;
+         let entry;
+         do { entry = history.pop(); } while (entry.state.turn !== PLAYER && history.length);
+         state = entry.state; lastMove = entry.lastMove;
+@@ -814,6 +953,119 @@
+         renderAll();
+     }
+ 
++    function resign() {
++        if (busy || gameOver || reviewing || mode !== 'game' || history.length === 0) return;
++        resigned = true;
++        selected = null; legalFromSelected = [];
++        renderSquares();
++        updateStatus();
++    }
++
++    // ---------- 7. REVIEW SCREEN ----------
++    const plyMove = (i) => (i + 1 < history.length ? history[i + 1].lastMove : lastMove);
++
++    async function startReview() {
++        if (busy || !gameOver || history.length === 0) return;
++        busy = true;
++        if (!review) {
++            const result = [];
++            for (let i = 0; i < history.length; i++) {
++                statusEl.textContent = 'The cats are studying the game… ' + Math.round((i / history.length) * 100) + '%';
++                await sleep(0);   // keep the screen responsive between moves
++                const before = history[i].state, move = plyMove(i);
++                result.push(Object.assign({ color: before.turn, san: toSan(before, move), move }, reviewMove(before, move)));
++            }
++            review = result;
++        }
++        busy = false;
++        reviewing = true;
++        root.querySelectorAll('[data-for], .cc-modes').forEach((el) => { el.hidden = true; });
++        root.querySelector('.cc-review').hidden = false;
++        renderReviewSummary();
++        showPly(review.length - 1);
++    }
++
++    function endReview() {
++        if (busy) return;
++        reviewing = false;
++        root.querySelector('.cc-review').hidden = true;
++        root.querySelector('.cc-modes').hidden = false;
++        root.querySelectorAll('[data-for]').forEach((el) => { el.hidden = el.dataset.for !== mode; });
++        state = makeMove(history[history.length - 1].state, plyMove(history.length - 1));
++        lastMove = plyMove(history.length - 1);
++        renderAll();
++    }
++
++    function renderReviewSummary() {
++        const side = (color) => review.filter((r) => r.color === color);
++        const acc = (list) => (list.length ? Math.round(list.reduce((a, r) => a + r.accuracy, 0) / list.length) : 0);
++        const mine = side(PLAYER);
++        const count = (label) => mine.filter((r) => r.label === label).length;
++        const parts = Object.keys(LABELS).map((k) => LABELS[k].icon + ' ' + count(k) + ' ' + (count(k) === 1 ? LABELS[k].one : LABELS[k].many));
++        root.querySelector('.cc-summary').innerHTML =
++            'Your accuracy: <b>' + acc(mine) + '%</b> · Black cats: ' + acc(side(COMPUTER)) + '%<br>' + parts.join(' · ');
++
++        const list = root.querySelector('.cc-movelist');
++        list.innerHTML = '';
++        review.forEach((r, i) => {
++            if (r.color === 'w' || i === 0) {
++                const num = document.createElement('div');
++                num.className = 'num';
++                num.textContent = Math.floor(i / 2) + 1 + '.';
++                list.appendChild(num);
++                if (r.color === 'b') list.appendChild(document.createElement('div'));
++            }
++            const cell = document.createElement('div');
++            cell.className = 'mv ' + r.label;
++            cell.dataset.ply = i;
++            cell.textContent = r.san + (r.label === 'best' || r.label === 'good' ? '' : ' ' + LABELS[r.label].icon);
++            cell.onclick = () => showPly(i, i === reviewPly + 1);
++            list.appendChild(cell);
++        });
++    }
++
++    // Show the board right after ply i (-1 = start position); optionally walk the cat there
++    async function showPly(i, animate) {
++        if (busy || !review) return;
++        i = Math.max(-1, Math.min(review.length - 1, i));
++        selected = null; legalFromSelected = [];
++        pieceEls && pieceEls.forEach((el) => el && el.classList.remove('alarmed', 'happy'));
++        if (i >= 0 && animate && i === reviewPly + 1) {
++            busy = true;
++            state = history[i].state; lastMove = i > 0 ? review[i - 1].move : null;
++            drawStatic();
++            await animateMove(review[i].move);
++            busy = false;
++        }
++        reviewPly = i;
++        if (i < 0) {
++            state = history[0].state; lastMove = null;
++            drawStatic();
++            statusEl.textContent = 'Start position. Press ▶ to step through the game.';
++        } else {
++            const r = review[i];
++            state = makeMove(history[i].state, r.move); lastMove = r.move;
++            const weak = r.label !== 'best' && r.label !== 'good';   // only point out a better move for real errors
++            drawStatic(weak ? r.best : null);
++            const who = r.color === PLAYER ? 'You' : 'Black cats';
++            let text = (Math.floor(i / 2) + 1) + (r.color === 'w' ? '. ' : '… ') + r.san + ' (' + who + '): ' + LABELS[r.label].icon + ' ' + LABELS[r.label].text;
++            if (weak && r.bestSan) text += '. Better was ' + r.bestSan + ' (green), about ' + (r.loss / 100).toFixed(1) + ' pawns better';
++            text += '.' + (r.note ? ' ' + r.note : '');
++            statusEl.textContent = text;
++        }
++        root.querySelectorAll('.cc-movelist .mv').forEach((el) => el.classList.toggle('cur', Number(el.dataset.ply) === i));
++        const cur = root.querySelector('.cc-movelist .mv.cur');
++        if (cur) cur.scrollIntoView({ block: 'nearest' });
++    }
++
++    // Draw the current position without touching the game status
++    function drawStatic(bestMove) {
++        boardEl.querySelectorAll('.cc-piece').forEach((el) => el.remove());
++        pieceEls = new Array(64).fill(null);
++        state.board.forEach((p, sq) => { if (p) pieceEls[sq] = createPieceEl(p, sq); });
++        renderSquares(bestMove);
++    }
++
+     // Every few seconds a random idle cat stretches, looks back or twitches an ear
+     function fidget() {
+         if (busy || !pieceEls) return;
+@@ -840,5 +1092,7 @@
+ 
+     window.openCatChess = open;
+     // Exposed for testing the rules without a browser
+-    window.CatChessRules = { initialState, legalMoves, makeMove, inCheck, pickMove, evaluate, fromFen, findMatingMove, defenderIsLost, mateDistance, current: () => state };
++    window.CatChessRules = { initialState, legalMoves, makeMove, inCheck, pickMove, evaluate, fromFen, toSan, reviewMove, findMatingMove, defenderIsLost, mateDistance, current: () => state,
++        // Testing helper: set up a position in the game tab
++        debugLoad: (fen) => { state = fromFen(fen); history = []; lastMove = null; gameOver = false; resigned = false; review = null; renderAll(); } };
+ })();
+-- 
+2.43.0
+
