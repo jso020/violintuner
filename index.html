@@ -709,11 +709,13 @@
             }
 
             let lastAngle = null;
+            let turned = 0;          // how far this press has spun the wheel
+            let tapTimes = [];       // recent taps, for the hidden triple-tap
             const angleOf = (e) => {
                 const r = wheel.getBoundingClientRect();
                 return Math.atan2(e.clientY - (r.top + r.height / 2), e.clientX - (r.left + r.width / 2));
             };
-            wheel.addEventListener('pointerdown', (e) => { wheel.setPointerCapture(e.pointerId); lastAngle = angleOf(e); });
+            wheel.addEventListener('pointerdown', (e) => { wheel.setPointerCapture(e.pointerId); lastAngle = angleOf(e); turned = 0; });
             wheel.addEventListener('pointermove', (e) => {
                 if (lastAngle === null) return;
                 const angle = angleOf(e);
@@ -721,10 +723,21 @@
                 if (delta > Math.PI) delta -= 2 * Math.PI;
                 if (delta < -Math.PI) delta += 2 * Math.PI;
                 lastAngle = angle;
+                turned += Math.abs(delta);
                 labSetFreq(labFreq * Math.pow(2, delta / (2 * Math.PI)));
             });
             const release = () => { lastAngle = null; };
-            wheel.addEventListener('pointerup', release);
+            wheel.addEventListener('pointerup', () => {
+                release();
+                if (turned > 0.15) { tapTimes = []; return; }   // that was a spin, not a tap
+                const now = performance.now();
+                tapTimes = tapTimes.filter((t) => now - t < 700).concat(now);
+                if (tapTimes.length >= 3 && window.openCatChess) {
+                    tapTimes = [];
+                    stopLab();
+                    window.openCatChess();   // 🐈 easter egg, see catchess.js
+                }
+            });
             wheel.addEventListener('pointercancel', release);
             // Mouse wheel and arrow keys: a semitone per step
             wheel.addEventListener('wheel', (e) => { e.preventDefault(); labMultiply(Math.pow(2, (e.deltaY < 0 ? 1 : -1) / 12)); }, { passive: false });
@@ -738,5 +751,6 @@
         setupLabWheel();
         renderLab();
     </script>
+    <script src="catchess.js"></script>
 </body>
 </html>
